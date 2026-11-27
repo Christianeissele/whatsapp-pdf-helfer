@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp PDF-Helfer
 // @namespace    wapdf-helper
-// @version      1.0.2
+// @version      1.0.3
 // @description  Übernimmt PDFs von freigegebenen Seiten und legt sie im geöffneten WhatsApp-Web-Chat in die Sendevorschau. Gesendet wird nie automatisch.
 // @match        https://web.whatsapp.com/*
 // @match        https://whatsapp-pdf-browser-test-c271126.eissele.chatgpt.site/*
@@ -12,14 +12,17 @@
 // @grant        GM.setValue
 // @grant        GM.getValue
 // @grant        GM.deleteValue
+// @grant        GM.closeTab
+// @grant        window.close
 // @noframes
 // ==/UserScript==
 
 (function () {
   'use strict';
 
-  const VERSION = '1.0.2';
+  const VERSION = '1.0.3';
   const STORE_KEY = 'wapdf-job';
+  const HANDOFF_KEY = 'wapdf-last-handoff'; // Zeitpunkt des letzten Knopfdrucks
   const WHATSAPP_ORIGIN = 'https://web.whatsapp.com';
   // Seiten, die PDF-Aufträge übergeben dürfen (inkl. Port). Jede neue Domain zusätzlich oben als @match
   // eintragen – dort OHNE Port, denn Match-Muster dürfen laut Norm keinen Port enthalten.
@@ -103,6 +106,7 @@
       job.site = location.origin;
       try {
         await GM.setValue(STORE_KEY, JSON.stringify(job));
+        await GM.setValue(HANDOFF_KEY, Date.now());
         post({ type: 'stored', id: job.id, files: job.files.length });
       } catch (e) {
         post({ type: 'error', message: 'Speichern fehlgeschlagen: ' + (e && e.message) });
@@ -250,6 +254,26 @@
     else toast('Die PDFs konnten nicht angehängt werden.', 'error');
   }
 
-  if (location.origin === WHATSAPP_ORIGIN) runOnWhatsApp();
+  // Übernimmt ein neues WhatsApp-Fenster, schickt WhatsApp das alte auf "/inactive".
+  // Wurde gerade der grüne Knopf gedrückt, schließt sich dieses alte Fenster selbst,
+  // damit immer nur ein WhatsApp-Fenster offen bleibt. Sonst wird nie etwas geschlossen.
+  function closeWhenReplaced() {
+    let closing = false;
+    const check = async () => {
+      if (closing || !location.pathname.startsWith('/inactive')) return;
+      const last = Number(await GM.getValue(HANDOFF_KEY, 0));
+      if (!last || Date.now() - last > MAX_JOB_AGE_MS) return;
+      closing = true;
+      if (typeof GM.closeTab === 'function') await GM.closeTab(); // Userscripts (Safari)
+      else window.close(); // Tampermonkey mit @grant window.close
+    };
+    check();
+    setInterval(check, 1500);
+  }
+
+  if (location.origin === WHATSAPP_ORIGIN) {
+    closeWhenReplaced();
+    runOnWhatsApp();
+  }
   else if (ALLOWED_SITES.includes(location.origin)) runOnSite();
 })();
