@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp PDF-Helfer
 // @namespace    wapdf-helper
-// @version      1.0.1
+// @version      1.0.2
 // @description  Übernimmt PDFs von freigegebenen Seiten und legt sie im geöffneten WhatsApp-Web-Chat in die Sendevorschau. Gesendet wird nie automatisch.
 // @match        https://web.whatsapp.com/*
 // @match        https://whatsapp-pdf-browser-test-c271126.eissele.chatgpt.site/*
@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.0.1';
+  const VERSION = '1.0.2';
   const STORE_KEY = 'wapdf-job';
   const WHATSAPP_ORIGIN = 'https://web.whatsapp.com';
   // Seiten, die PDF-Aufträge übergeben dürfen (inkl. Port). Jede neue Domain zusätzlich oben als @match
@@ -152,20 +152,26 @@
 
   const composeBox = () => document.querySelector('footer [contenteditable="true"]');
 
-  // Die Anhangvorschau bringt ein eigenes Beschriftungsfeld außerhalb der Fußzeile mit
-  // und verdeckt das normale Eingabefeld (das im DOM bleibt). Beides ist sprachunabhängig.
-  function previewOpen() {
-    const captionField = Array.from(document.querySelectorAll('[contenteditable="true"]')).some(
-      (el) => !el.closest('footer') && !el.closest('#side') && el.offsetParent !== null
-    );
+  // Die Anhangvorschau bringt ein eigenes Beschriftungsfeld mit und legt sich über das normale
+  // Eingabefeld (das im DOM bleibt). Gemessen wird als Vorher-nachher-Vergleich, damit
+  // Platzhalter, Suchfeld usw. (in Safari anders aufgebaut als in Chrome) nicht stören.
+  function uiState() {
     const box = composeBox();
+    const editables = Array.from(document.querySelectorAll('[contenteditable="true"]')).filter(
+      (el) => el !== box && el.offsetParent !== null
+    ).length;
     let covered = false;
     if (box) {
       const r = box.getBoundingClientRect();
       const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      covered = !!top && !box.contains(top);
+      covered = !!top && !top.closest('footer'); // verdeckt von etwas außerhalb der Fußzeile
     }
-    return captionField || covered;
+    return { editables, covered };
+  }
+
+  function previewOpened(before) {
+    const now = uiState();
+    return now.editables > before.editables || (now.covered && !before.covered);
   }
 
   function transferOf(files) {
@@ -174,18 +180,18 @@
     return dt;
   }
 
-  async function attachViaPaste(files) {
+  async function attachViaPaste(files, before) {
     const box = composeBox();
     if (!box) return null;
     box.focus();
     box.dispatchEvent(
       new ClipboardEvent('paste', { clipboardData: transferOf(files), bubbles: true, cancelable: true })
     );
-    return waitFor(previewOpen, 8000);
+    return waitFor(() => previewOpened(before), 8000);
   }
 
-  async function attachViaDrop(files) {
-    if (previewOpen()) return true; // Vorschau kam verspätet, nichts doppelt anhängen.
+  async function attachViaDrop(files, before) {
+    if (previewOpened(before)) return true; // Vorschau kam verspätet, nichts doppelt anhängen.
     const box = composeBox();
     const target = document.querySelector('#main') || (box && box.closest('footer'));
     if (!target) return null;
@@ -194,7 +200,7 @@
       target.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
       await sleep(150);
     }
-    return waitFor(previewOpen, 8000);
+    return waitFor(() => previewOpened(before), 8000);
   }
 
   async function runOnWhatsApp() {
@@ -236,13 +242,10 @@
       return;
     }
     await sleep(800);
-    if (previewOpen()) {
-      toast('Im Chat ist schon eine Anhangvorschau offen. Bitte schließen und den Knopf erneut drücken.', 'error');
-      return;
-    }
 
     const files = job.files.map(b64ToFile);
-    const ok = (await attachViaPaste(files)) || (await attachViaDrop(files));
+    const before = uiState();
+    const ok = (await attachViaPaste(files, before)) || (await attachViaDrop(files, before));
     if (ok) toast(`${files.length} PDF in der Vorschau. Bitte prüfen und selbst senden.`);
     else toast('Die PDFs konnten nicht angehängt werden.', 'error');
   }

@@ -1,3 +1,3 @@
 :HL["/whatsapp-pdf-helfer/_next/static/chunks/2qclzhjomte-3.css","style"]
 1:[["children",{"s":"__PAGE__","h":160}]]
-0:{"b":"PV7IkS6J12K94ZutFK5dm","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
+0:{"b":"204i7hasld6p24-cl6wKs","t":{"t":{"s":"","h":80,"c":"$Q1"}}}
